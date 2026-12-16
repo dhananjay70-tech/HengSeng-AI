@@ -19,7 +19,12 @@ logger = logging.getLogger(__name__)
 
 def _compute_session_close_utc(session_date: pd.Timestamp, asset: AssetConfig) -> datetime:
     """Compute exact UTC close timestamp for a local exchange trading session date."""
-    hour, minute = (int(part) for part in asset.market_close_local.split(":"))
+    try:
+        hour, minute = (int(part) for part in asset.market_close_local.split(":"))
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(
+            f"Invalid market_close_local '{asset.market_close_local}' for {asset.ticker}"
+        ) from exc
     tz = ZoneInfo(asset.timezone)
     local_close = datetime.combine(session_date.date(), dt_time(hour=hour, minute=minute), tzinfo=tz)
     return local_close.astimezone(timezone.utc)
@@ -51,7 +56,11 @@ def fetch_asset_prices(
 
             df.index = idx
             df = df.reset_index()
-            date_col = df.columns[0]
+            # yfinance names the date column "Date" (or "Datetime"/"index" variants).
+            date_col = next(
+                (c for c in df.columns if str(c).lower() in ("date", "datetime", "timestamp", "index")),
+                df.columns[0],
+            )
             df = df.rename(columns={date_col: "timestamp_local"})
 
             df["session_date"] = pd.to_datetime(df["timestamp_local"]).dt.strftime("%Y-%m-%d")
@@ -85,6 +94,9 @@ def fetch_asset_prices(
                     "Volume": "volume",
                 }
             )
+            if "close" not in df.columns:
+                logger.error("yfinance output for %s missing 'Close' column; skipping.", asset.ticker)
+                return pd.DataFrame()
             df = df.dropna(subset=["close"]).drop_duplicates(subset=["ticker", "session_date"])
             df = df.sort_values("session_date").reset_index(drop=True)
             return df

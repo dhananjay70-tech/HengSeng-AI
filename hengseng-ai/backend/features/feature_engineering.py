@@ -24,6 +24,10 @@ PRICE_FEATURES: List[str] = [
     "rsi_14",
     "sma_5_ratio",
     "sma_20_ratio",
+    "ema_20_ratio",
+    "macd",
+    "macd_signal",
+    "macd_hist",
     "hl_spread",
 ]
 
@@ -138,8 +142,17 @@ def build_feature_matrix(
 
         sma5 = close.rolling(5, min_periods=1).mean()
         sma20 = close.rolling(20, min_periods=1).mean()
+        ema20 = close.ewm(span=20, adjust=False).mean()
+        ema12 = close.ewm(span=12, adjust=False).mean()
+        ema26 = close.ewm(span=26, adjust=False).mean()
+        macd = ema12 - ema26
+        macd_signal = macd.ewm(span=9, adjust=False).mean()
         df["sma_5_ratio"] = (close / sma5 - 1.0).fillna(0.0)
         df["sma_20_ratio"] = (close / sma20 - 1.0).fillna(0.0)
+        df["ema_20_ratio"] = (close / ema20 - 1.0).fillna(0.0)
+        df["macd"] = macd.fillna(0.0)
+        df["macd_signal"] = macd_signal.fillna(0.0)
+        df["macd_hist"] = (macd - macd_signal).fillna(0.0)
         df["hl_spread"] = ((high - low) / close.replace(0.0, np.nan)).fillna(0.0)
 
         df = df.merge(social_agg[social_agg["ticker"] == ticker], on=["ticker", "session_date"], how="left")
@@ -155,6 +168,47 @@ def build_feature_matrix(
             "engagement_score",
         ):
             df[col] = df[col].fillna(0.0)
+
+        # n+1 fix: social/news published AFTER the last market close are bucketed as
+        # "NEXT_SESSION" by time alignment. They never match a price session_date, so
+        # the merge above drops them — but they are exactly the freshest signals for
+        # the upcoming session. Recompute the prediction row's sentiment features over
+        # {last_session, NEXT_SESSION} so post-close chatter feeds the n+1 forecast.
+        last_idx = len(df) - 1
+        if last_idx >= 0:
+            last_session = str(df.loc[last_idx, "session_date"])
+            event_sessions = {last_session, "NEXT_SESSION"}
+
+            if (
+                social_df is not None
+                and not social_df.empty
+                and "sentiment_score" in social_df.columns
+                and "session_date" in social_df.columns
+            ):
+                sub_social = social_df[
+                    (social_df["ticker"] == ticker)
+                    & (social_df["session_date"].astype(str).isin(event_sessions))
+                ]
+                if not sub_social.empty:
+                    pred_agg = aggregate_weighted_sentiment(sub_social)
+                    df.loc[last_idx, "social_sentiment_score"] = pred_agg["weighted_sentiment"]
+                    df.loc[last_idx, "social_mentions"] = pred_agg["mentions"]
+                    df.loc[last_idx, "positive_ratio"] = pred_agg["positive_ratio"]
+                    df.loc[last_idx, "negative_ratio"] = pred_agg["negative_ratio"]
+                    df.loc[last_idx, "engagement_score"] = pred_agg["total_engagement"]
+
+            if news_df is not None and not news_df.empty and "session_date" in news_df.columns:
+                sub_news = news_df[
+                    (news_df["ticker"] == ticker)
+                    & (news_df["session_date"].astype(str).isin(event_sessions))
+                ]
+                if not sub_news.empty:
+                    df.loc[last_idx, "news_count"] = len(sub_news)
+                    if "sentiment_score" in sub_news.columns:
+                        mean_sent = pd.to_numeric(sub_news["sentiment_score"], errors="coerce").mean()
+                        df.loc[last_idx, "news_sentiment_score"] = (
+                            0.0 if pd.isna(mean_sent) else float(mean_sent)
+                        )
 
         df["sentiment_change"] = df["social_sentiment_score"].diff().fillna(0.0)
         df["target_next_close"] = close.shift(-1)

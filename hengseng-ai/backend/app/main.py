@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import certifi
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pymongo import MongoClient
 from contextlib import asynccontextmanager
@@ -43,14 +43,33 @@ async def lifespan(app: FastAPI):
     """
     # Prefer explicit MONGODB_URI; fallback to the legacy DATABASE_URL if not set.
     mongo_uri = os.getenv("MONGODB_URI") or os.getenv("DATABASE_URL")
+    app.state.mongo_connected = False
     if not mongo_uri:
-        raise RuntimeError("MongoDB connection string not provided. Set MONGODB_URI in .env")
+        # MongoDB is optional: persistence uses PostgreSQL via SQLAlchemy.
+        logger.warning("MONGODB_URI not set; MongoDB connectivity disabled.")
+        app.state.mongo_client = None
+        try:
+            yield
+        finally:
+            pass
+        return
     # Create a MongoClient with proper TLS CA certificates (required for Atlas).
-    client = MongoClient(mongo_uri, tlsCAFile=certifi.where())
-    # Verify connection.
-    client.admin.command("ping")
-    print("data base connected")
-    app.state.mongo_client = client
+    try:
+        client = MongoClient(mongo_uri, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=5000)
+        # Verify connection.
+        client.admin.command("ping")
+        print("data base connected")
+        app.state.mongo_client = client
+        app.state.mongo_connected = True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("MongoDB connection failed (%s); continuing without Mongo.", exc)
+        app.state.mongo_client = None
+        app.state.mongo_connected = False
+        try:
+            yield
+        finally:
+            pass
+        return
     try:
         yield
     finally:
@@ -132,9 +151,59 @@ def _exchange_session_status(exchange: str) -> Dict[str, Any]:
     }
 
 
+def _latest_file_mtime(directory: Path, pattern: str) -> Optional[str]:
+    """Return ISO mtime of the newest file matching a glob pattern, or None."""
+    files = sorted(directory.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not files:
+        return None
+    return datetime.fromtimestamp(files[0].stat().st_mtime, tz=timezone.utc).isoformat()
+
+
+def _data_freshness() -> Dict[str, Any]:
+    """Report timestamps of the most recent successful ingestion/model artifacts."""
+    preds: List[Dict[str, Any]] = _read_json_if_exists(PREDICTIONS_DATA_DIR / "latest_predictions.json", [])
+    latest_pred_at = max((p.get("generated_at_utc", "") for p in preds), default=None) or None
+
+    # Latest price session across processed prices.
+    latest_price_session = None
+    prices_path = PROCESSED_DATA_DIR / "prices_cleaned.csv"
+    if prices_path.exists():
+        try:
+            df = pd.read_csv(prices_path, usecols=["session_date"])
+            latest_price_session = str(df["session_date"].max())
+        except Exception:  # noqa: BLE001
+            latest_price_session = None
+
+    social_raw_at = _latest_file_mtime(RAW_DATA_DIR, "social_raw_*.json")
+    social_scored_path = PROCESSED_DATA_DIR / "social_scored.csv"
+    social_aligned_path = PROCESSED_DATA_DIR / "social_aligned.csv"
+    social_last_ingestion = None
+    for path in (social_scored_path, social_aligned_path):
+        if path.exists():
+            social_last_ingestion = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+            break
+    if social_last_ingestion is None:
+        social_last_ingestion = social_raw_at
+
+    news_scored_path = PROCESSED_DATA_DIR / "news_scored.csv"
+    news_last_ingestion = None
+    if news_scored_path.exists():
+        news_last_ingestion = datetime.fromtimestamp(news_scored_path.stat().st_mtime, tz=timezone.utc).isoformat()
+    else:
+        news_last_ingestion = _latest_file_mtime(RAW_DATA_DIR, "news_raw_*.json")
+
+    return {
+        "last_social_ingestion_utc": social_last_ingestion,
+        "last_news_ingestion_utc": news_last_ingestion,
+        "last_price_ingestion_utc": _latest_file_mtime(RAW_DATA_DIR, "prices_raw.csv"),
+        "latest_price_session": latest_price_session,
+        "latest_prediction_at_utc": latest_pred_at,
+    }
+
+
 @app.get("/health")
 def health_check() -> Dict[str, Any]:
-    """Liveness and configuration health check endpoint."""
+    """Liveness, configuration, integration, and data-freshness health check."""
     return {
         "status": "ok",
         "service": settings.app_name,
@@ -144,11 +213,13 @@ def health_check() -> Dict[str, Any]:
             "HKEX": _exchange_session_status("HKEX"),
             "KRX": _exchange_session_status("KRX"),
         },
+        "mongo_connected": bool(getattr(app.state, "mongo_connected", False)),
         "integrations": {
             "apify_configured": bool(settings.apify_api_token),
             "exa_configured": bool(settings.exa_api_key),
             "gemini_configured": bool(settings.gemini_api_key),
         },
+        "data_freshness": _data_freshness(),
     }
 
 
@@ -227,13 +298,39 @@ def get_predictions(ticker: Optional[str] = Query(default=None)) -> Dict[str, An
     evaluations: List[Dict[str, Any]] = _read_json_if_exists(
         PREDICTIONS_DATA_DIR / "walk_forward_evaluations.json", []
     )
+    reconciliations: List[Dict[str, Any]] = _read_json_if_exists(
+        PREDICTIONS_DATA_DIR / "prediction_reconciliations.json", []
+    )
     if ticker:
         predictions = [p for p in predictions if p.get("ticker") == ticker]
         evaluations = [e for e in evaluations if e.get("ticker") == ticker]
+        reconciliations = [r for r in reconciliations if r.get("ticker") == ticker]
+
+    # Annotate each prediction with its reconciliation outcome.
+    recon_by_key = {
+        (str(r.get("ticker")), str(r.get("as_of_session_date"))): r for r in reconciliations
+    }
+    enriched_predictions = []
+    for p in predictions:
+        rec = dict(p)
+        match = recon_by_key.get((str(p.get("ticker")), str(p.get("as_of_session_date"))))
+        if match:
+            rec["reconciliation_status"] = "COMPLETED"
+            rec["actual_session_date"] = match.get("actual_session_date")
+            rec["actual_next_close"] = match.get("actual_next_close")
+            rec["abs_error"] = match.get("abs_error")
+            rec["pct_error"] = match.get("pct_error")
+            rec["actual_direction"] = match.get("actual_direction")
+            rec["direction_correct"] = match.get("direction_correct")
+        else:
+            rec["reconciliation_status"] = "PENDING"
+        enriched_predictions.append(rec)
+
     return {
-        "count": len(predictions),
-        "predictions": predictions,
+        "count": len(enriched_predictions),
+        "predictions": enriched_predictions,
         "evaluations": evaluations,
+        "reconciliations": reconciliations,
     }
 
 
@@ -250,6 +347,57 @@ def get_reports(exchange: Optional[str] = Query(default=None)) -> Dict[str, Any]
             raise HTTPException(status_code=404, detail=f"No report found for exchange: {exchange}")
         return {"generated_at_utc": report.get("generated_at_utc"), "exchanges": {ex_upper: ex_data}}
     return report
+
+
+def _read_processed_csv(filename: str) -> List[Dict[str, Any]]:
+    """Read a processed CSV artifact into a list of row dicts; [] when missing."""
+    path = PROCESSED_DATA_DIR / filename
+    if not path.exists():
+        return []
+    try:
+        df = pd.read_csv(path)
+        return df.to_dict(orient="records")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed reading %s: %s", path, exc)
+        return []
+
+
+def _filter_records(
+    records: List[Dict[str, Any]],
+    ticker: Optional[str],
+    exchange: Optional[str],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    if ticker:
+        records = [r for r in records if str(r.get("ticker", "")) == ticker]
+    if exchange:
+        ex = exchange.strip().upper()
+        records = [r for r in records if str(r.get("exchange", "")).upper() == ex]
+    return records[: max(1, min(limit, 500))]
+
+
+@app.get("/api/news")
+def get_news(
+    ticker: Optional[str] = Query(default=None),
+    exchange: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    """Return scored Exa news articles (latest first) from processed artifacts."""
+    records = _read_processed_csv("news_scored.csv") or _read_processed_csv("news_aligned.csv") or _read_processed_csv("news_cleaned.csv")
+    records = _filter_records(records, ticker, exchange, limit)
+    return {"count": len(records), "articles": records}
+
+
+@app.get("/api/social")
+def get_social_posts(
+    ticker: Optional[str] = Query(default=None),
+    exchange: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    """Return scored social posts (latest first); empty until Apify quota allows scraping."""
+    records = _read_processed_csv("social_scored.csv") or _read_processed_csv("social_aligned.csv")
+    records = _filter_records(records, ticker, exchange, limit)
+    return {"count": len(records), "posts": records}
 
 
 @app.post("/api/pipeline/run")

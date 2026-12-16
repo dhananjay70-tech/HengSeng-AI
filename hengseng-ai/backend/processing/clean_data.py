@@ -52,6 +52,7 @@ def clean_social_posts(posts: List[Dict[str, Any]], save_processed: bool = True)
         "reposts",
         "views",
         "author_followers",
+        "author",
         "url",
     ]
     if not posts:
@@ -83,6 +84,7 @@ def clean_social_posts(posts: List[Dict[str, Any]], save_processed: bool = True)
                     "reposts": max(0, int(post.get("reposts", 0) or 0)),
                     "views": max(0, int(post.get("views", 0) or 0)),
                     "author_followers": max(0, int(post.get("author_followers", 0) or 0)),
+                    "author": str(post.get("author", "") or ""),
                     "url": str(post.get("url", "") or ""),
                 }
             )

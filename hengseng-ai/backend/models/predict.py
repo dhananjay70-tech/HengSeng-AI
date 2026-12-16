@@ -61,6 +61,13 @@ def predict_next_session_for_asset(
         "predicted_direction": direction,
         "model_variant": variant,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        # Feature snapshot used for this prediction (latest session row).
+        "feature_timestamp_utc": str(latest_row.get("market_close_utc", latest_row["session_date"])),
+        "social_sentiment_score": round(float(latest_row.get("social_sentiment_score", 0.0) or 0.0), 4),
+        "news_sentiment_score": round(float(latest_row.get("news_sentiment_score", 0.0) or 0.0), 4),
+        "social_mentions": int(latest_row.get("social_mentions", 0) or 0),
+        "news_count": int(latest_row.get("news_count", 0) or 0),
+        "status": "generated",
     }
 
 

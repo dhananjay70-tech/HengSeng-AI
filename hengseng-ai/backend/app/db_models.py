@@ -44,6 +44,7 @@ class SocialPost(Base):
     reposts: Mapped[int] = mapped_column(Integer, default=0)
     views: Mapped[int] = mapped_column(Integer, default=0)
     author_followers: Mapped[int] = mapped_column(Integer, default=0)
+    author: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 

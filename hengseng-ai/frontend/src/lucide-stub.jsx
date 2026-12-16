@@ -30,3 +30,7 @@ export const Layers = createDummy("Layers");
 export const Play = createDummy("Play");
 export const TrendingDown = createDummy("TrendingDown");
 // Additional icons (if any) can be added here.
+export const Radio = createDummy("Radio");
+export const Newspaper = createDummy("Newspaper");
+export const Database = createDummy("Database");
+export const Globe = createDummy("Globe");

@@ -8,12 +8,29 @@ from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from config.settings import PREDICTIONS_DATA_DIR
+from features.feature_engineering import COMBINED_FEATURES
 from models.train import ModelVariant, build_xgb_regressor, get_feature_columns
 
 logger = logging.getLogger(__name__)
+
+LINEAR_VARIANT = "combined_linear"
+
+
+def _build_estimator(variant: str):
+    """Return the estimator for a variant; 'combined_linear' uses Linear Regression."""
+    if variant == LINEAR_VARIANT:
+        return LinearRegression()
+    return build_xgb_regressor()
+
+
+def _feature_columns_for(variant: str) -> List[str]:
+    if variant == LINEAR_VARIANT:
+        return list(COMBINED_FEATURES)
+    return get_feature_columns(variant)  # type: ignore[arg-type]
 
 
 def compute_regression_metrics(
@@ -43,7 +60,7 @@ def compute_regression_metrics(
 def walk_forward_evaluate_asset(
     asset_features_df: pd.DataFrame,
     ticker: str,
-    variant: ModelVariant = "combined",
+    variant: str = "combined",
     min_train_size: int = 25,
     step_size: int = 1,
 ) -> Dict[str, Any]:
@@ -66,7 +83,7 @@ def walk_forward_evaluate_asset(
             "baseline_metrics": None,
         }
 
-    feature_cols = get_feature_columns(variant)
+    feature_cols = _feature_columns_for(variant)
     y_true_list: List[float] = []
     y_pred_list: List[float] = []
     last_close_list: List[float] = []
@@ -75,7 +92,7 @@ def walk_forward_evaluate_asset(
         train_slice = labeled.iloc[:idx]
         test_row = labeled.iloc[[idx]]
 
-        model = build_xgb_regressor()
+        model = _build_estimator(variant)
         model.fit(train_slice[feature_cols].astype(float), train_slice["target_next_close"].astype(float))
         pred = float(model.predict(test_row[feature_cols].astype(float))[0])
 
@@ -105,7 +122,7 @@ def walk_forward_evaluate_asset(
 
 def compare_variants_for_all_assets(
     features_df: pd.DataFrame,
-    variants: Tuple[ModelVariant, ...] = ("price_only", "sentiment_only", "combined"),
+    variants: Tuple[str, ...] = ("price_only", "sentiment_only", "combined", LINEAR_VARIANT),
     min_train_size: int = 25,
     save_results: bool = True,
 ) -> List[Dict[str, Any]]:

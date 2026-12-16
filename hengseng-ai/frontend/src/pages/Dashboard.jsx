@@ -8,6 +8,7 @@ import LoadingState from "../components/LoadingState";
 import SentimentBadge from "../components/SentimentBadge";
 import SentimentChart from "../components/SentimentChart";
 import StatCard from "../components/StatCard";
+import SystemHealth from "../components/SystemHealth";
 import { triggerPipeline } from "../services/api";
 
 export default function Dashboard({ snapshot, loading, error, onRefresh }) {
@@ -78,6 +79,8 @@ export default function Dashboard({ snapshot, loading, error, onRefresh }) {
           <span>{runningPipeline ? "Running Pipeline..." : "Run Pipeline"}</span>
         </button>
       </div>
+
+      <SystemHealth health={snapshot?.health} />
 
       <section className="stats-grid">
         <StatCard

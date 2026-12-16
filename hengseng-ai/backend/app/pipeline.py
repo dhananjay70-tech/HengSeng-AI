@@ -118,6 +118,13 @@ def run_full_pipeline(
         direction = classify_direction(agg["weighted_sentiment"], agg["positive_ratio"], agg["negative_ratio"])
         tech_sr = calculate_technical_support_resistance(asset_prices)
 
+        source_counts: Dict[str, int] = {}
+        if not asset_social.empty and "source" in asset_social.columns:
+            source_counts = {
+                str(k): int(v)
+                for k, v in asset_social["source"].value_counts().items()
+            }
+
         sentiment_summary.append(
             {
                 "ticker": asset.ticker,
@@ -126,6 +133,7 @@ def run_full_pipeline(
                 **agg,
                 "news_sentiment": round(news_sent, 4),
                 "news_count": len(asset_news),
+                "source_counts": source_counts,
                 "direction": direction,
                 **tech_sr,
             }
@@ -139,8 +147,20 @@ def run_full_pipeline(
     features_df = build_feature_matrix(prices_df=prices_df, social_df=social_df, news_df=news_df, save_processed=True)
 
     # Phase 8 & 9: XGBoost training & next-session prediction
+    # Capture the previous run's predictions FIRST so they can be reconciled
+    # against actual next-session closes once new price data is available.
+    prev_predictions_path = PREDICTIONS_DATA_DIR / "latest_predictions.json"
+    previous_predictions: List[Dict[str, Any]] = []
+    if prev_predictions_path.exists():
+        try:
+            previous_predictions = json.loads(prev_predictions_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            previous_predictions = []
+
     train_all_assets(features_df=features_df, save_artifact=True)
     predictions = predict_all_assets(features_df=features_df, variant="combined", save_predictions=True)
+
+    reconciliations = _reconcile_predictions(previous_predictions, prices_df)
 
     # Phase 10: Walk-forward evaluation
     evaluations: List[Dict[str, Any]] = []
@@ -168,12 +188,84 @@ def run_full_pipeline(
             "feature_rows": len(features_df),
             "predictions": len(predictions),
             "evaluations": len(evaluations),
+            "reconciled_predictions": len(reconciliations),
             "gemini_extractions": len(gemini_extractions),
         },
         "report_path": str(REPORTS_OUTPUT_DIR / "latest_report.json"),
         "predictions_path": str(PREDICTIONS_DATA_DIR / "latest_predictions.json"),
         "report_exchanges": list(report.get("exchanges", {}).keys()),
     }
+
+
+def _reconcile_predictions(
+    previous_predictions: List[Dict[str, Any]],
+    prices_df: pd.DataFrame,
+) -> List[Dict[str, Any]]:
+    """
+    Reconcile prior next-session predictions against realized closes.
+
+    For each stored prediction, finds the first trading session AFTER
+    `as_of_session_date` for that ticker and compares the predicted vs actual
+    close. Results are appended to prediction_reconciliations.json.
+    """
+    if not previous_predictions or prices_df is None or prices_df.empty:
+        return []
+
+    history_path = PREDICTIONS_DATA_DIR / "prediction_reconciliations.json"
+    history: List[Dict[str, Any]] = []
+    if history_path.exists():
+        try:
+            history = json.loads(history_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            history = []
+    seen = {(r.get("ticker"), r.get("as_of_session_date")) for r in history}
+
+    new_rows: List[Dict[str, Any]] = []
+    for pred in previous_predictions:
+        ticker = str(pred.get("ticker", ""))
+        as_of = str(pred.get("as_of_session_date", ""))
+        if (ticker, as_of) in seen or not ticker or not as_of:
+            continue
+
+        asset_prices = prices_df[prices_df["ticker"] == ticker].sort_values("session_date")
+        future = asset_prices[asset_prices["session_date"].astype(str) > as_of]
+        if future.empty:
+            continue  # next session has not completed yet
+
+        actual_close = float(future.iloc[0]["close"])
+        predicted_close = float(pred.get("predicted_next_close", 0.0) or 0.0)
+        last_close = float(pred.get("last_close", 0.0) or 0.0)
+        if not predicted_close or not last_close:
+            continue
+
+        abs_error = abs(actual_close - predicted_close)
+        pct_error = abs_error / actual_close * 100.0 if actual_close else 0.0
+        actual_dir = "bullish" if actual_close > last_close else "bearish" if actual_close < last_close else "sideways"
+        direction_correct = actual_dir == str(pred.get("predicted_direction", "")).lower()
+
+        row = {
+            "ticker": ticker,
+            "as_of_session_date": as_of,
+            "actual_session_date": str(future.iloc[0]["session_date"]),
+            "last_close": round(last_close, 4),
+            "predicted_next_close": round(predicted_close, 4),
+            "actual_next_close": round(actual_close, 4),
+            "abs_error": round(abs_error, 4),
+            "pct_error": round(pct_error, 4),
+            "predicted_direction": pred.get("predicted_direction"),
+            "actual_direction": actual_dir,
+            "direction_correct": direction_correct,
+            "reconciled_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        history.append(row)
+        new_rows.append(row)
+        seen.add((ticker, as_of))
+
+    if new_rows:
+        history_path.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+        logger.info("Reconciled %d prior predictions -> %s", len(new_rows), history_path)
+
+    return new_rows
 
 
 def _persist_results_to_db(

@@ -80,18 +80,26 @@ def normalize_apify_item(
 
     raw_ts = _extract_first(
         item,
-        ("timestamp", "createdAt", "created_at", "publishedAt", "date", "time", "postedAt"),
+        ("timestamp", "createdAt", "created_at", "publishedAt", "date", "time", "postedAt", "datetime", "writtenAt"),
     )
     dt_utc = _parse_utc_timestamp(raw_ts)
     if dt_utc is None:
         return None
 
-    likes = _safe_int(_extract_first(item, ("likes", "likeCount", "likesCount", "reactions", "upvotes"), 0))
+    likes = _safe_int(_extract_first(item, ("likes", "likeCount", "likesCount", "like_count", "reactions", "upvotes"), 0))
     reposts = _safe_int(_extract_first(item, ("reposts", "repostCount", "forwards", "shares", "retweets"), 0))
     views = _safe_int(_extract_first(item, ("views", "viewCount", "viewsCount", "impressions"), 0))
     author_followers = _safe_int(
         _extract_first(item, ("author_followers", "authorFollowers", "followers", "subscribers", "memberCount"), 0)
     )
+    author = str(
+        _extract_first(
+            item,
+            ("author", "authorUsername", "author_username", "username", "user", "sender", "senderUsername", "channelTitle", "ownerUsername"),
+            "",
+        )
+        or ""
+    ).strip()
 
     raw_id = _extract_first(item, ("id", "postId", "messageId", "url"))
     if raw_id:
@@ -100,7 +108,18 @@ def normalize_apify_item(
         digest = hashlib.sha256(f"{source}|{dt_utc.isoformat()}|{text}".encode("utf-8")).hexdigest()[:24]
         post_id = f"{source}:{digest}"
 
-    matched_tickers = identify_tickers(text)
+    # Some actors (e.g. Naver Finance) carry explicit stockCode/stockName fields;
+    # include them so ticker matching works even when the body omits the name.
+    match_text = " ".join(
+        part
+        for part in (
+            text,
+            str(_extract_first(item, ("stockName", "stock_name", "companyName"), "") or ""),
+            str(_extract_first(item, ("stockCode", "stock_code", "ticker", "symbol"), "") or ""),
+        )
+        if part
+    )
+    matched_tickers = identify_tickers(match_text)
 
     return {
         "post_id": post_id,
@@ -112,6 +131,7 @@ def normalize_apify_item(
         "reposts": reposts,
         "views": views,
         "author_followers": author_followers,
+        "author": author,
         "tickers": matched_tickers,
         "url": _extract_first(item, ("url", "postUrl", "link"), ""),
     }
@@ -182,7 +202,14 @@ class ApifySocialScraper:
         for attempt in range(1, self.max_retries + 1):
             try:
                 run = self._client.actor(actor_id).call(run_input=run_input)
-                dataset_id = run.get("defaultDatasetId") if isinstance(run, dict) else None
+                # Apify returns a run dict or pydantic Run model; tolerate both
+                # camelCase (dict/alias) and snake_case attribute names.
+                dataset_id = (
+                    run.get("defaultDatasetId") or run.get("default_dataset_id")
+                    if isinstance(run, dict)
+                    else getattr(run, "defaultDatasetId", None)
+                    or getattr(run, "default_dataset_id", None)
+                )
                 if not dataset_id:
                     return []
                 items = list(self._client.dataset(dataset_id).iterate_items())

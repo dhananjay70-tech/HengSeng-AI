@@ -1,0 +1,392 @@
+# HENGSENG AI — COMPLETE PROJECT AUDIT, TESTING & FIX PROMPT
+
+Act as a Senior Python Backend Engineer, AI/ML Engineer, Data Engineer, QA Automation Engineer, and React Developer.
+
+I have an existing project named **HengSeng AI — Social Sentiment & Stock Price Prediction Agent**.
+
+Your task is to perform a COMPLETE END-TO-END TECHNICAL AUDIT of the existing repository, verify every requirement, identify all incomplete implementations, execute tests, fix bugs, and make the application fully functional.
+
+IMPORTANT:
+- Do not assume a feature works just because its code exists.
+- Do not create duplicate implementations.
+- Do not unnecessarily rewrite working code.
+- Preserve the existing architecture wherever possible.
+- Do not use mock data to claim successful real-world integration.
+- Never expose API keys, passwords, or tokens in logs or reports.
+- Do not stop after generating an audit report. Fix issues wherever safely possible.
+
+## PHASE 1 — COMPLETE CODEBASE INSPECTION
+
+Inspect every folder and file, including:
+
+- Backend
+- Frontend
+- AI agents
+- Data ingestion
+- Apify integrations
+- Exa integration
+- Database
+- ML models
+- Feature engineering
+- API routes
+- Tests
+- Environment configuration
+- Documentation
+
+Create a detailed inventory of implemented functionality.
+
+Identify:
+1. Missing files and modules.
+2. Duplicate implementations.
+3. Incorrect imports.
+4. Unused dependencies.
+5. Missing dependencies.
+6. Broken API connections.
+7. Inconsistent environment variables.
+8. Incorrect database configuration.
+9. Incomplete functions.
+10. TODO, FIXME and placeholder implementations.
+
+## PHASE 2 — ASSIGNMENT REQUIREMENT VERIFICATION
+
+Verify every requirement from the original internship assignment.
+
+### Markets
+- HKEX: 5 assets.
+- KRX: 5 assets.
+- Verify ticker symbols and company mappings.
+
+### Social sources
+HKEX:
+- LIHKG
+- Telegram
+
+KRX:
+- Naver Finance
+- Telegram
+
+Verify that two different sources are actually operational for each exchange.
+
+### Apify
+Verify:
+- API authentication.
+- Actor IDs.
+- Actor input schemas.
+- Actor execution.
+- Dataset retrieval.
+- Error handling.
+- Post timestamps.
+- Post text.
+- Likes.
+- Reposts.
+- Views.
+- Author follower counts.
+- Ticker extraction.
+- Ten-day date filtering.
+
+Do not mark an actor as operational just because its ID is configured.
+
+### Exa
+Verify:
+- API authentication.
+- Recent news retrieval.
+- Relevant asset filtering.
+- Headline extraction.
+- Publication timestamp.
+- News sentiment.
+- Duplicate removal.
+- Source URL.
+
+## PHASE 3 — DATA PIPELINE TESTING
+
+Execute the actual data pipeline.
+
+Verify:
+- Social post ingestion.
+- News ingestion.
+- Historical price ingestion.
+- UTC timestamp conversion.
+- Trading session alignment.
+- Duplicate removal.
+- Missing-value handling.
+- Ticker mapping.
+- Exchange-specific data separation.
+
+Check whether the pipeline successfully processes all ten assets.
+
+Generate a data coverage report containing:
+
+Asset | Exchange | LIHKG | HK Telegram | Naver | KR Telegram | News | Price Data
+
+Show actual post counts and article counts.
+
+Do not invent data or counts.
+
+## PHASE 4 — SENTIMENT INTELLIGENCE AUDIT
+
+Test the complete sentiment engine.
+
+Verify:
+- FinBERT integration.
+- Positive, negative and neutral classification.
+- Sentiment score calculation.
+- Engagement weighting.
+- Mention frequency.
+- Unique author counting.
+- Bullish/bearish/sideways direction.
+- Position extraction.
+- Support and resistance extraction.
+- Confidence scoring.
+- Multilingual text handling.
+
+Test sample posts in English, Chinese and Korean.
+
+Check whether the system distinguishes:
+- Actual investor positions from hypothetical opinions.
+- Explicit price levels from model-generated estimates.
+- Bullish opinions from neutral news reporting.
+
+Verify that sentiment aggregation does not double-count duplicate posts.
+
+## PHASE 5 — NEWS INTELLIGENCE AUDIT
+
+Verify the Exa news pipeline.
+
+For each asset:
+- Retrieve relevant articles.
+- Identify the company.
+- Classify news sentiment.
+- Determine potential market impact.
+- Extract financial events.
+- Aggregate news sentiment.
+
+Check publication times and prevent future news from leaking into historical prediction features.
+
+## PHASE 6 — MACHINE LEARNING AUDIT
+
+Inspect and execute all prediction models.
+
+Required models:
+1. Naive last-close baseline.
+2. Linear Regression.
+3. XGBoost.
+4. LightGBM if implemented.
+
+Verify features:
+- OHLCV.
+- RSI.
+- MACD.
+- Moving averages.
+- Historical returns.
+- Volatility.
+- Social sentiment.
+- Mention count.
+- Engagement metrics.
+- News sentiment.
+
+Test:
+- Feature engineering.
+- Missing-value handling.
+- Training.
+- Model persistence.
+- Model loading.
+- Prediction generation.
+- Feature consistency between training and inference.
+
+### Out-of-sample validation
+
+Use chronological walk-forward validation.
+
+Never randomly shuffle time-series data.
+
+Check:
+- Training and testing date separation.
+- Data leakage.
+- Baseline comparison.
+- MAE.
+- RMSE.
+- MAPE where appropriate.
+- Directional accuracy.
+
+Verify all ten assets individually.
+
+### N+1 prediction
+
+Verify that the system predicts the next trading session, not simply the next calendar day.
+
+IMPORTANT:
+Check whether social posts and news published after the last market close are included in the next-session prediction feature row.
+
+Fix incorrect NEXT_SESSION aggregation.
+
+Implement prediction reconciliation:
+- Save prediction.
+- Wait for the next completed trading session.
+- Retrieve actual closing price.
+- Calculate absolute error.
+- Calculate percentage error.
+- Calculate directional accuracy.
+- Store the result.
+
+Do not claim prediction success without actual evaluation.
+
+## PHASE 7 — DATABASE AUDIT
+
+Inspect the entire database architecture.
+
+Check:
+- Database connection.
+- ORM configuration.
+- Database models.
+- Schema creation/migrations.
+- CRUD operations.
+- Persistence.
+- Data retrieval.
+- Duplicate records.
+- Connection failures.
+
+Resolve MongoDB/PostgreSQL configuration conflicts.
+
+Prefer PostgreSQL if the existing SQLAlchemy persistence implementation is functional.
+
+Ensure all services use the same database configuration.
+
+## PHASE 8 — FASTAPI BACKEND TESTING
+
+Run the backend.
+
+Test:
+- Application startup.
+- Health endpoint.
+- Readiness endpoint if implemented.
+- All API routes.
+- Request validation.
+- Response schemas.
+- Exception handling.
+- CORS.
+- Database connectivity.
+- API integration.
+
+Use actual HTTP requests to test the endpoints.
+
+Identify all failing routes and fix them.
+
+## PHASE 9 — REACT FRONTEND TESTING
+
+Inspect the complete React application.
+
+Verify:
+- npm installation.
+- Production build.
+- Application startup.
+- Dashboard.
+- HKEX/KRX selection.
+- Asset search.
+- Asset details.
+- Sentiment charts.
+- Price prediction charts.
+- News section.
+- Reports.
+- API integration.
+- Loading states.
+- Empty states.
+- Error states.
+- Responsive design.
+
+Check browser console errors and failed network requests if browser testing tools are available.
+
+Verify that all displayed data comes from the backend rather than hardcoded sample data.
+
+## PHASE 10 — AUTOMATED TESTING
+
+Run:
+
+Backend:
+- pytest
+- Unit tests.
+- Integration tests.
+- API tests.
+
+Frontend:
+- npm run build.
+- Available lint tests.
+- Available frontend tests.
+
+Add missing tests for critical functionality.
+
+Do not modify tests merely to make them pass without fixing the underlying issue.
+
+## PHASE 11 — SECURITY AUDIT
+
+Check:
+- .env exposure.
+- API key leakage.
+- Git tracking of secrets.
+- CORS configuration.
+- Input validation.
+- SQL injection risks.
+- Error messages exposing secrets.
+- Dependency vulnerabilities where scanning tools are available.
+
+Never print actual API keys.
+
+Ensure:
+- .env is in .gitignore.
+- .env.example contains placeholders only.
+- node_modules and virtual environments are excluded.
+- No private credentials are included in submission files.
+
+## PHASE 12 — FINAL DELIVERABLES
+
+After completing the audit and fixes, generate:
+
+1. AUDIT_REPORT.md
+2. REQUIREMENTS_CHECKLIST.md
+3. TEST_RESULTS.md
+4. DATA_COVERAGE_REPORT.md
+5. MODEL_EVALUATION_REPORT.md
+6. API_ENDPOINTS.md
+7. Updated README.md
+
+### Final report format
+
+For every requirement, use:
+
+- PASS — Successfully implemented and tested.
+- PARTIAL — Implemented but incomplete.
+- FAIL — Broken or missing.
+- BLOCKED — Cannot verify because credentials, external access, or required data are unavailable.
+
+Include:
+- File path.
+- Problem identified.
+- Fix applied.
+- Test executed.
+- Test result.
+
+Create a final summary:
+
+1. Total requirements.
+2. Passed requirements.
+3. Partially completed requirements.
+4. Failed requirements.
+5. Blocked requirements.
+6. Bugs fixed.
+7. Remaining tasks.
+8. Commands to run the application.
+9. Exact external credentials or configurations still needed.
+10. Whether the project is ready for internship submission.
+
+## FINAL INSTRUCTION
+
+Work systematically through all phases.
+
+Do not stop after inspecting the repository.
+
+Run the actual application wherever possible, execute tests, verify external integrations, and fix implementation problems.
+
+If a task requires unavailable credentials or external services, mark it BLOCKED and explain exactly what is needed.
+
+Never fabricate test results, API responses, social posts, prediction accuracy, or successful integrations.
+
+At the end, give me an honest assessment of whether HengSeng AI is genuinely working end to end and what remains before submission.

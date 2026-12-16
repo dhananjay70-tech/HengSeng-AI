@@ -66,6 +66,25 @@ class FinBERTSentimentAnalyzer:
         assert self._tokenizer is not None and self._model is not None
         id2label = {int(k): str(v).lower() for k, v in self._model.config.id2label.items()}
 
+        # Resolve each output index to a sentiment class. Prefers explicit keyword
+        # matches; falls back to the canonical finbert ordering (neg, neu, pos)
+        # when a model exposes opaque labels like LABEL_0/1/2.
+        canonical_order = ["negative", "neutral", "positive"]
+        sorted_ids = sorted(id2label)
+        index_class: Dict[int, str] = {}
+        for idx in sorted_ids:
+            label = id2label[idx]
+            if "neg" in label:
+                index_class[idx] = "negative"
+            elif "pos" in label:
+                index_class[idx] = "positive"
+            elif "neu" in label or "neutral" in label:
+                index_class[idx] = "neutral"
+        # Assign remaining indices by canonical order position.
+        unmapped = [idx for idx in sorted_ids if idx not in index_class]
+        for idx, cls in zip(unmapped, canonical_order):
+            index_class[idx] = cls
+
         results: List[Dict[str, float]] = []
         for start in range(0, len(text_list), self.batch_size):
             batch = text_list[start : start + self.batch_size]
@@ -84,13 +103,9 @@ class FinBERTSentimentAnalyzer:
             for row in probs:
                 prob_map = {"positive": 0.0, "negative": 0.0, "neutral": 0.0}
                 for idx, val in enumerate(row):
-                    label = id2label.get(idx, "")
-                    if "pos" in label:
-                        prob_map["positive"] = float(val)
-                    elif "neg" in label:
-                        prob_map["negative"] = float(val)
-                    else:
-                        prob_map["neutral"] = float(val)
+                    cls = index_class.get(idx)
+                    if cls:
+                        prob_map[cls] = float(val)
                 prob_map["sentiment_score"] = prob_map["positive"] - prob_map["negative"]
                 results.append(prob_map)
         return results
@@ -150,6 +165,7 @@ def aggregate_weighted_sentiment(scored_df: pd.DataFrame) -> Dict[str, Any]:
     if scored_df is None or scored_df.empty:
         return {
             "mentions": 0,
+            "unique_authors": 0,
             "weighted_sentiment": 0.0,
             "mean_positive": 0.0,
             "mean_negative": 0.0,
@@ -161,18 +177,28 @@ def aggregate_weighted_sentiment(scored_df: pd.DataFrame) -> Dict[str, Any]:
 
     weights = scored_df["engagement_weight"].to_numpy(dtype=float) if "engagement_weight" in scored_df else np.ones(len(scored_df))
     weight_sum = float(np.sum(weights)) or 1.0
-    weighted_sent = float(np.sum(scored_df["sentiment_score"].to_numpy(dtype=float) * weights) / weight_sum)
+    sentiment_col = scored_df["sentiment_score"] if "sentiment_score" in scored_df else pd.Series(0.0, index=scored_df.index)
+    weighted_sent = float(np.sum(sentiment_col.to_numpy(dtype=float) * weights) / weight_sum)
 
-    pos_count = int((scored_df["positive"] > scored_df["negative"]).sum())
-    neg_count = int((scored_df["negative"] > scored_df["positive"]).sum())
+    pos = scored_df["positive"] if "positive" in scored_df else pd.Series(0.0, index=scored_df.index)
+    neg = scored_df["negative"] if "negative" in scored_df else pd.Series(0.0, index=scored_df.index)
+    pos_count = int((pos > neg).sum())
+    neg_count = int((neg > pos).sum())
     total = len(scored_df)
+
+    # Unique-author counting: only possible when ingestion captured author identity.
+    unique_authors = 0
+    if "author" in scored_df.columns:
+        authors = scored_df["author"].astype(str).str.strip().str.lower()
+        unique_authors = int(authors[authors != ""].nunique())
 
     return {
         "mentions": total,
+        "unique_authors": unique_authors,
         "weighted_sentiment": weighted_sent,
-        "mean_positive": float(scored_df["positive"].mean()),
-        "mean_negative": float(scored_df["negative"].mean()),
-        "mean_neutral": float(scored_df["neutral"].mean()),
+        "mean_positive": float(pos.mean()),
+        "mean_negative": float(neg.mean()),
+        "mean_neutral": float(scored_df["neutral"].mean()) if "neutral" in scored_df else 0.0,
         "positive_ratio": pos_count / total,
         "negative_ratio": neg_count / total,
         "total_engagement": float(weight_sum),

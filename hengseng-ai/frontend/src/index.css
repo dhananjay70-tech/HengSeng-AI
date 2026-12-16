@@ -513,3 +513,28 @@ a { color: inherit; text-decoration: none; }
   .kpi-strip { padding: 10px 14px 0; }
   .page-content { padding: 14px; }
 }
+
+/* ---- System health grid ---- */
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.health-item {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.health-item-head {
+  display: flex; align-items: center; gap: 7px; margin-bottom: 5px;
+}
+.health-icon { color: #7dd3fc; flex-shrink: 0; }
+.health-label { font-size: 12px; font-weight: 600; color: #cbd5e1; flex: 1; }
+.health-detail { font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums; }
+.status-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+.status-dot .dot {
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+}
+.status-dot.ok .dot { background: #34d399; box-shadow: 0 0 6px rgba(52,211,153,0.7); }
+.status-dot.bad .dot { background: #f87171; box-shadow: 0 0 6px rgba(248,113,113,0.7); }

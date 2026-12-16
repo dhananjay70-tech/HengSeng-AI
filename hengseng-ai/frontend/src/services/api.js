@@ -115,6 +115,7 @@ export async function fetchMarketSnapshot(exchange = "ALL") {
   const sentimentList = sentimentRes?.sentiment || [];
   const predictions = predictionsRes?.predictions || [];
   const evaluations = predictionsRes?.evaluations || [];
+  const reconciliations = predictionsRes?.reconciliations || [];
   const prices = pricesRes?.prices || [];
 
   const sentimentByTicker = new Map(sentimentList.map((s) => [s.ticker, s]));
@@ -162,5 +163,6 @@ export async function fetchMarketSnapshot(exchange = "ALL") {
     assets: mergedAssets,
     predictions,
     evaluations,
+    reconciliations,
   };
 }

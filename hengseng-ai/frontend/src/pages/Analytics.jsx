@@ -39,6 +39,30 @@ export default function Analytics({ snapshot, loading, error, onRefresh }) {
     negative: Number(((a.negative_ratio ?? 0) * 100).toFixed(1)),
   }));
 
+  // Model comparison: mean MAPE per variant vs naive baseline, plus directional accuracy.
+  const variantAgg = {};
+  for (const e of filteredEvals) {
+    const v = e.variant || "unknown";
+    variantAgg[v] = variantAgg[v] || { mapeSum: 0, daSum: 0, baseMapeSum: 0, n: 0 };
+    variantAgg[v].mapeSum += e.metrics?.mape ?? 0;
+    variantAgg[v].daSum += e.metrics?.directional_accuracy ?? 0;
+    variantAgg[v].baseMapeSum += e.baseline_metrics?.mape ?? 0;
+    variantAgg[v].n += 1;
+  }
+  const modelCompareData = Object.entries(variantAgg)
+    .map(([variant, a]) => ({
+      variant,
+      meanMAPE: Number((a.mapeSum / a.n).toFixed(2)),
+      baselineMAPE: Number((a.baseMapeSum / a.n).toFixed(2)),
+      meanDA: Number((a.daSum / a.n).toFixed(1)),
+    }))
+    .sort((x, y) => x.meanMAPE - y.meanMAPE);
+
+  const reconciliations = snapshot?.reconciliations || [];
+  const reconByKey = new Map(
+    reconciliations.map((r) => [`${r.ticker}|${r.as_of_session_date}`, r])
+  );
+
   return (
     <>
       <div className="banner-notice">
@@ -117,6 +141,45 @@ export default function Analytics({ snapshot, loading, error, onRefresh }) {
           </div>
         )}
       </section>
+
+      {modelCompareData.length > 0 && (
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Model Comparison (Walk-Forward)</h2>
+              <div className="card-subtitle">
+                Mean MAPE per variant vs naive last-close baseline · lower is better ·
+                directional accuracy ~44–58% vs ~1% baseline
+              </div>
+            </div>
+          </div>
+          <div style={{ width: "100%", height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={modelCompareData} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
+                <CartesianGrid stroke="rgba(148, 163, 184, 0.12)" strokeDasharray="3 3" />
+                <XAxis dataKey="variant" tick={{ fontSize: 11, fill: "#94a3b8" }} stroke="#64748b" />
+                <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} stroke="#64748b" unit="%" />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#111827",
+                    border: "1px solid rgba(148, 163, 184, 0.25)",
+                    borderRadius: "8px",
+                    color: "#f1f5f9",
+                    fontSize: "12px",
+                  }}
+                  formatter={(v, name) => [`${v}%`, name === "meanMAPE" ? "Model MAPE" : "Baseline MAPE"]}
+                />
+                <Bar dataKey="baselineMAPE" name="baselineMAPE" fill="#475569" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="meanMAPE" name="meanMAPE" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="card-subtitle" style={{ marginTop: 8 }}>
+            Honest result: no variant beats the naive baseline on MAE/RMSE for any asset.
+            Sentiment-only models are worst (MAPE 8–30%) — sentiment alone cannot predict price levels.
+          </p>
+        </section>
+      )}
 
       <section className="card">
         <div className="card-header">
@@ -202,11 +265,17 @@ export default function Analytics({ snapshot, loading, error, onRefresh }) {
                   <th>Last Actual Close</th>
                   <th>Predicted Next Close</th>
                   <th>Forecast Direction</th>
+                  <th>Reconciliation</th>
+                  <th>Actual Close</th>
+                  <th>Abs / Pct Error</th>
                   <th>Model</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredPreds.map((p) => (
+                {filteredPreds.map((p) => {
+                  const rec = reconByKey.get(`${p.ticker}|${p.as_of_session_date}`) || null;
+                  const completed = Boolean(rec);
+                  return (
                   <tr key={p.ticker}>
                     <td style={{ fontWeight: 700 }}>{p.ticker}</td>
                     <td>{p.as_of_session_date}</td>
@@ -223,10 +292,41 @@ export default function Analytics({ snapshot, loading, error, onRefresh }) {
                       />
                     </td>
                     <td>
+                      {completed ? (
+                        <span className="badge badge-bullish">COMPLETED</span>
+                      ) : (
+                        <span className="badge badge-muted">PENDING</span>
+                      )}
+                    </td>
+                    <td>
+                      {rec ? (
+                        <>
+                          {Number(rec.actual_next_close).toLocaleString()} {p.currency}
+                          <div className="card-subtitle">
+                            {rec.actual_session_date} · dir {rec.direction_correct ? "✓" : "✗"}
+                          </div>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {rec ? (
+                        <>
+                          {Number(rec.abs_error).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                          {" / "}
+                          {Number(rec.pct_error).toFixed(2)}%
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
                       <span className="badge badge-muted">{p.model_variant}</span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

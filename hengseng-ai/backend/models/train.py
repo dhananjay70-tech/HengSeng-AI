@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 
 import pandas as pd
+from sklearn.linear_model import LinearRegression
 from xgboost import XGBRegressor
 
 from config.settings import MODELS_ARTIFACT_DIR
@@ -42,6 +43,11 @@ def build_xgb_regressor(random_state: int = 42) -> XGBRegressor:
         random_state=random_state,
         n_jobs=1,
     )
+
+
+def build_linear_regressor() -> LinearRegression:
+    """Create a scikit-learn Linear Regression baseline model."""
+    return LinearRegression()
 
 
 def chronological_train_test_split(

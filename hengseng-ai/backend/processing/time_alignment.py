@@ -36,9 +36,10 @@ def assign_trading_session(
     Assign a UTC event timestamp to the trading session it belongs to.
 
     Rule (leak-free):
-    - Events with timestamp_utc <= close_time[i] and > close_time[i-1] belong to session_dates[i].
-    - Events strictly after the latest known close_time[-1] belong to 'NEXT_SESSION'
-      so they can be used for live next-session prediction without leaking into historical sessions.
+    - The first close_time strictly greater than the event timestamp determines the
+      session the event belongs to (bisect_left over sorted close times).
+    - Events at/after the latest known close_time belong to 'NEXT_SESSION'
+      so they feed the live next-session prediction without leaking into history.
     """
     if not close_times_utc:
         return "NEXT_SESSION"
@@ -72,7 +73,8 @@ def align_records_to_sessions(
             closes, dates = schedule[ticker]
             aligned_sessions.append(assign_trading_session(ts_utc, closes, dates))
         else:
-            aligned_sessions.append(ts_utc.strftime("%Y-%m-%d"))
+            # Ticker has no price schedule — cannot map to a real session.
+            aligned_sessions.append("NEXT_SESSION")
 
     df["session_date"] = aligned_sessions
 
